@@ -1,4 +1,4 @@
-@import url("site-theme.css?v=site-polish-1");
+@import url("site-theme.css?v=portal-1");
 
 html[data-theme] {
   --f-d: var(--ui-font);

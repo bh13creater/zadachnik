@@ -30,7 +30,7 @@ async function openPreset(page, landing, quiz, written) {
   await page.goto(landing);
   await page.locator('a[href*="#set="]').first().click();
   await waitForForm(page);
-  assert.equal(await page.locator('.study-questions .q input').count(),quiz);
+  assert.equal(await page.locator('.study-questions .q:has(input)').count(),quiz);
   assert.equal(await page.locator('.study-questions .q textarea').count(),written);
 }
 
@@ -44,7 +44,7 @@ async function checkBankStartup(browser,base) {
       await introGate;
       await route.continue();
     });
-    await page.goto('index.html',{waitUntil:'commit'});
+    await page.goto('practice.html',{waitUntil:'commit'});
     const loading=page.getByRole('status').filter({hasText:'Загружаем задачник'});
     await loading.waitFor();
     assert.ok(await page.getByRole('tab',{name:'Задачник'}).isVisible());
@@ -63,7 +63,7 @@ async function checkPublic(browser, base) {
   page.on('pageerror',error=>errors.push(error.message));
   const requested = [];
   page.on('request',request=>requested.push(request.url()));
-  await page.goto('index.html');
+  await page.goto('practice.html');
   await page.locator('#freeBd').waitFor();
   assert.equal(await page.locator('#mods .mod').count(),5);
   assert.ok(!requested.some(url=>/bank\/\w+\.json|task-board\.js/.test(url)));
@@ -237,7 +237,7 @@ async function checkPublic(browser, base) {
   await page.locator('#finish').click();
   assert.match(await page.locator('#t1 .verdict').innerText(),/^неверно/);
   assert.match(await page.locator('#report').inputValue(),/RES-/);
-  await page.goto('index.html');
+  await page.goto('practice.html');
   await page.locator('[data-v="bank"]').click();
   await page.locator('.lesson[data-l="1"] summary').click();
   await page.locator('input[aria-label="Ответ к задаче 31"]').fill('1, 4');
@@ -256,7 +256,7 @@ async function checkPublic(browser, base) {
   const offline=await browser.newContext({baseURL:base});
   try {
     const retry=await offline.newPage();
-    await retry.goto('index.html');
+    await retry.goto('practice.html');
     await offline.setOffline(true);
     await retry.evaluate(()=>{location.hash='set=impulse'});
     await retry.locator('#retry-homework').waitFor();
@@ -269,7 +269,7 @@ async function checkPublic(browser, base) {
   const source = await context.newPage();
   const codes = {};
   const rows = new Map();
-  await source.goto('index.html');
+  await source.goto('practice.html');
   for (const preset of ['impulse','dynamics','friction','ratio']) {
     await source.goto(`index.html#set=${preset}`);
     await source.waitForFunction(name=>runs.hw?.title?.includes(name), {impulse:'Импульс',dynamics:'Диагностика',friction:'Закрепление',ratio:'После блока'}[preset]);

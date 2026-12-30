@@ -2,24 +2,48 @@
 (function (root) {
   'use strict';
 
-  const slot = kind => `mk_run_${kind}`;
-  const homeworkKey = draftId => `mk_hwa_${draftId}`;
-  const answerKey = (draftId, id) => `mk_answer_${draftId}_${id}`;
-
-  function store(storage) {
+  function store(storage, studentId) {
+    const prefix = studentId ? `invariant-draft:${studentId}:` : '';
+    const slot = kind => `${prefix}mk_run_${kind}`;
+    const homeworkKey = draftId => `${prefix}mk_hwa_${draftId}`;
+    const answerKey = (draftId, id) => `${prefix}mk_answer_${draftId}_${id}`;
     function read(key, fallback = null) {
       try { return JSON.parse(storage.getItem(key)) ?? fallback; }
       catch { return fallback; }
     }
     function active(kind) {
       const run = read(slot(kind));
-      return kind === 'hw' && run?.draftId ? read(homeworkKey(run.draftId), run) : run;
+      const current = kind === 'hw' && run?.draftId ? read(homeworkKey(run.draftId), run) : run;
+      return current?.cloudAssignmentId ? null : current;
+    }
+    function homework(draftId) {
+      const record = read(homeworkKey(draftId));
+      return record?.cloudAssignmentId && !studentId ? null : record;
+    }
+    // Only call after /me has confirmed ownership of this assignment.
+    function assignedLegacy(hash, assignmentId) {
+      const draftId = `${hash}_${assignmentId}`;
+      const record = read(homeworkKey(draftId));
+      if (!record || record.cloudAssignmentId !== assignmentId || record.draftId !== draftId) return null;
+      return restoreAnswers(record);
+    }
+    function practiceHistory(records) {
+      const personal = new Set();
+      try {
+        for (let i = 0; i < storage.length; i++) {
+          const key = storage.key(i);
+          if (!/^mk_hwa_[a-f0-9]+_[a-f0-9-]{36}$/.test(key)) continue;
+          const item = read(key);
+          if (item?.cloudAssignmentId && item.code) personal.add(item.code);
+        }
+      } catch { return []; }
+      return records.filter(item => !personal.has(item.code));
     }
     function save(run) {
       const { persistError, unsaved, ...record } = run;
       if (run.kind === 'hw') {
         storage.setItem(homeworkKey(run.draftId), JSON.stringify(record));
-        storage.setItem(slot(run.kind), JSON.stringify({draftId:run.draftId,kind:run.kind,ids:run.ids,done:run.done}));
+        if (!run.cloudAssignmentId) storage.setItem(slot(run.kind), JSON.stringify({draftId:run.draftId,kind:run.kind,ids:run.ids,done:run.done}));
       } else storage.setItem(slot(run.kind), JSON.stringify(record));
     }
     function write(run, id, value) {
@@ -45,7 +69,7 @@
     }
     return {
       active, save, write, restoreAnswers, detach, discardTest, discardAnswers,
-      homework: draftId => read(homeworkKey(draftId)),
+      homework, assignedLegacy, practiceHistory,
       legacyHomework: code => read('mk_hwp', {})[code],
       answerKey: (run, id) => answerKey(run.draftId, id),
     };

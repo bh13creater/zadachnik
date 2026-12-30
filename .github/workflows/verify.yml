@@ -20,4 +20,7 @@ jobs:
       - run: node scripts/verify-learning.cjs && node scripts/verify-frog.cjs && node scripts/verify-accounts.mjs
       - run: npm install --no-save --no-package-lock playwright-core@1.65.1
       - run: npx playwright-core install --with-deps chromium
+      - run: node scripts/verify-personal-drafts.cjs
+      - run: node scripts/verify-picker.cjs
+      - run: node scripts/verify-portal.mjs
       - run: node scripts/verify-study-flows.cjs

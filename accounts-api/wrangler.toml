@@ -12,3 +12,8 @@ binding = "DB"
 database_name = "zadachnik-accounts"
 database_id = "0f49bdb3-f808-4c5f-bbb8-7dad7d678987"
 migrations_dir = "migrations"
+
+[[ratelimits]]
+name = "LOGIN_LIMIT"
+namespace_id = "819645"
+simple = { limit = 30, period = 60 }
