@@ -1,232 +1,200 @@
 (() => {
   'use strict';
   const cloud = window.OgeCloud;
-  const heading = document.querySelector('#heading');
-  const workspace = document.querySelector('#workspace');
+  const slot = document.querySelector('#access-slot');
   const status = document.querySelector('#status');
-  const loginPanel = document.querySelector('#sign-in');
-  const loginForm = document.querySelector('#login');
-  const signOut = document.querySelector('#sign-out');
-  const date = new Intl.DateTimeFormat('ru', { dateStyle: 'medium' });
-  let view = 0;
+  const workspace = document.querySelector('#workspace');
+  const nav = document.querySelector('#user-nav');
+  const profile = document.querySelector('#profile');
+  const dialog = document.querySelector('#dialog');
+  const dates = new Intl.DateTimeFormat('ru', {day:'numeric', month:'long', year:'numeric'});
+  let current = 0;
+  let timeout;
 
-  function element(tag, label, className) {
-    const item = document.createElement(tag);
-    if (label !== undefined) item.textContent = label;
-    if (className) item.className = className;
-    return item;
+  function el(tag, label, className) {
+    const node = document.createElement(tag);
+    if (label != null) node.textContent = label;
+    if (className) node.className = className;
+    return node;
   }
-
-  function control(tag, name, label, options = {}) {
-    const wrapper = element('label', label);
-    wrapper.append(Object.assign(element(tag), { name, ...options }));
-    return wrapper;
+  function button(label, className = 'quiet', click) {
+    return Object.assign(el('button', label, className), {type:'button', onclick:click});
   }
-
-  function button(label, type = 'button', className) {
-    return Object.assign(element('button', label, className), { type });
+  function link(label, href, className) {
+    return Object.assign(el('a', label, className), {href});
   }
-
-  function panel(title) {
-    const section = element('section', undefined, 'panel');
-    section.append(element('h2', title));
-    return section;
-  }
-
   function notice(message) { status.textContent = message; }
 
-  function loggedOut(message = '') {
-    view++;
-    cloud.logout();
-    heading.textContent = 'Учебный кабинет';
+  function signIn(message = '') {
+    window.onmessage = null;
+    ++current;
+    clearTimeout(timeout);
+    if (dialog.open) dialog.close();
+    dialog.replaceChildren();
     workspace.replaceChildren();
-    signOut.hidden = true;
-    loginPanel.hidden = false;
-    loginForm.reset();
+    profile.textContent = '';
+    nav.hidden = workspace.hidden = true;
+    document.body.className = '';
+    document.title = 'Личный кабинет · INVARIANT';
     notice(message);
+    showForm();
   }
-
-  function withAction(control, callback) {
-    return async event => {
-      const currentView = view;
-      event?.preventDefault();
-      control.disabled = true;
-      try { await callback(); }
-      catch (error) {
-        if (currentView !== view) return;
-        if (error.status === 401) loggedOut(error.message);
-        else notice(error.message);
-      } finally { control.disabled = false; }
-    };
+  function fail(error) {
+    if (error.status === 401) return signIn('Войдите в кабинет ещё раз.');
+    notice(error.message);
+    status.append(' ', button('Повторить', 'quiet', start));
   }
-
-  function assignmentList(items, results, clickable) {
-    const section = panel('Выданные задания');
-    if (!items.length) {
-      section.append(element('p', 'Пока нет выданных заданий.'));
-      return section;
+  async function showForm() {
+    const ticket = current;
+    slot.replaceChildren(el('p','Загружаем форму…','loading'));
+    try {
+      const endpoint = await cloud.service();
+      if (ticket !== current) return;
+      if (!endpoint) throw new Error('Вход временно недоступен.');
+      const frame = el('iframe');
+      frame.id = 'access';
+      frame.title = 'Вход в кабинет';
+      frame.src = new URL('sign-in', endpoint);
+      frame.referrerPolicy = 'no-referrer';
+      frame.style.opacity = '0';
+      slot.append(frame);
+      timeout = setTimeout(() => {
+        if (ticket !== current || !frame.isConnected) return;
+        slot.firstElementChild.replaceChildren('Форма не загрузилась. ',button('Повторить','quiet',showForm));
+      }, 12000);
+      window.onmessage = event => {
+        if (event.origin !== endpoint.origin || event.source !== frame.contentWindow || !frame.isConnected) return;
+        const data = event.data;
+        if (data?.type === 'size' && Number.isFinite(data.height)) {
+          clearTimeout(timeout);
+          slot.querySelector('.loading')?.remove();
+          frame.style.height = Math.min(780,Math.max(180,data.height + 1)) + 'px';
+          frame.style.opacity = '1';
+        } else if (data?.type === 'signed-in' && /^p_[\w-]{43}$/.test(data.key)) {
+          window.onmessage = null;
+          start(data.key);
+        }
+      };
+    } catch (error) {
+      slot.replaceChildren();
+      fail(error);
     }
-    const submitted = new Set(results.map(result => result.assignment_id));
-    const list = element('ul');
-    for (const item of items) {
-      const row = element('li');
-      if (clickable) {
-        const link = element('a', item.title);
-        const href = new URL('index.html', location.href);
-        href.searchParams.set('assignment', item.id);
-        href.hash = item.fragment;
-        link.href = href.href;
-        row.append(link);
-      } else row.append(document.createTextNode(item.title));
-      row.append(document.createTextNode(` · ${submitted.has(item.id) ? 'Сдано' : 'Выдано'} · ${date.format(item.created_at)}`));
-      list.append(row);
+  }
+
+  function list(title, entries) {
+    const group = el('section',null,'group');
+    if (title) group.append(el('h2',title));
+    const ul = el('ul',null,'rows');
+    for (const entry of entries) {
+      const li = el('li');
+      li.append(entry);
+      ul.append(li);
     }
-    section.append(list);
-    return section;
+    group.append(ul);
+    return group;
   }
-
-  function resultList(items, studentId) {
-    const section = panel('Результаты');
-    if (!items.length) section.append(element('p', 'Сохранённых работ пока нет.'));
-    for (const item of items) {
-      const row = element('article', undefined, 'record');
-      row.append(element('h3', item.title));
-      row.append(element('p', `${date.format(item.created_at)} · Автопроверка ${item.correct} из ${item.automatic} · На ручную проверку ${item.pending}`));
-      if (item.note && !studentId) row.append(element('p', `Комментарий преподавателя — ${item.note}`));
-      if (studentId) {
-        const path = `students/${studentId}/results/${item.id}`;
-        const details = element('details');
-        const summary = element('summary', 'Код для проверки в кабинете репетитора');
-        const code = control('textarea', 'result', 'Код результата', { readOnly: true, rows: 3 });
-        details.append(summary);
-        details.ontoggle = async () => {
-          if (!details.open || code.isConnected) return;
-          try {
-            const result = await cloud.request(path);
-            code.querySelector('textarea').value = result.code;
-            details.append(code);
-          } catch (error) { notice(error.message); }
-        };
-        const form = element('form');
-        const save = button('Сохранить комментарий', 'submit');
-        form.append(control('textarea', 'note', 'Комментарий ученику', { value: item.note, maxLength: 2000, rows: 2 }), save);
-        form.onsubmit = withAction(save, async () => {
-          await cloud.request(path, { method: 'PUT', data: { note: form.elements.note.value } });
-          notice('Комментарий сохранён.');
-        });
-        row.append(details, form);
-      }
-      section.append(row);
+  function workRow(item,result,action) {
+    const row = el('div',null,'work-row');
+    const info = el('div',null,'work-info');
+    info.append(el('h3',item.title));
+    const details = [];
+    const course = StudyCourses.list.find(entry=>entry.id===item.course);
+    if (course) details.push(course.label);
+    if (item.task_count && !result || item.image_count) {
+      const n = item.image_count || item.task_count;
+      const forms = item.image_count ? ['скриншот','скриншота','скриншотов'] : ['задача','задачи','задач'];
+      const form = n%100>=11 && n%100<=14 ? 2 : n%10===1 ? 0 : [2,3,4].includes(n%10) ? 1 : 2;
+      details.push(n+' '+forms[form]);
     }
-    return section;
+    details.push(dates.format(item.created_at));
+    if (result?.automatic) details.push('Верно ' + result.correct + ' из ' + result.automatic);
+    if (result?.pending) details.push('Развёрнутых ответов — ' + result.pending);
+    info.append(el('p',details.join(' · '),'muted'));
+    row.append(info);
+    if (action) row.append(action);
+    if (result?.note) row.append(el('p',result.note,'note'));
+    return row;
   }
 
-  function showIssuedKey(key, container) {
-    const field = control('input', 'issuedKey', 'Передай этот код ученику лично', { readOnly: true, value: key, autocomplete: 'off' });
-    const copy = button('Скопировать код');
-    copy.onclick = withAction(copy, async () => {
-      await navigator.clipboard.writeText(key);
-      notice('Код скопирован.');
-    });
-    container.replaceChildren(field, copy);
-    field.querySelector('input').select();
-  }
-
-  async function teacherPanel(ticket) {
-    const { students } = await cloud.request('students');
-    if (ticket !== view) return;
-    const management = panel('Ученики');
-    const createdKey = element('div', undefined, 'issued-key');
-    const form = element('form');
-    const create = button('Добавить ученика', 'submit', 'primary');
-    form.append(control('input', 'name', 'Имя или псевдоним', { required: true, maxLength: 80 }), create);
-    const selectLabel = control('select', 'student', 'Открыть журнал ученика');
-    const select = selectLabel.querySelector('select');
-    select.append(new Option('Выбрать ученика', ''));
-    for (const student of students) select.append(new Option(student.name, student.id));
-    const journal = element('div');
-    management.append(form, createdKey, selectLabel);
-    workspace.replaceChildren(management, journal);
-    const materials = element('a', 'Открыть материалы преподавателя');
-    materials.href = 'teach.html';
-    workspace.append(materials);
-
-    let selection = 0;
-    async function openStudent() {
-      const studentId = select.value;
-      const active = ++selection;
-      journal.replaceChildren();
-      if (!studentId) return;
-      const path = `students/${studentId}`;
-      const data = await cloud.request(path);
-      if (active !== selection || ticket !== view) return;
-      const actions = panel(data.student.name);
-      const assign = element('form');
-      const submit = button('Выдать домашку', 'submit', 'primary');
-      assign.append(
-        control('input', 'title', 'Название домашней работы', { required: true, maxLength: 160 }),
-        control('textarea', 'source', 'Ссылка на домашку из задачника', { required: true, rows: 2, maxLength: 301000 }),
-        submit,
-      );
-      assign.onsubmit = withAction(submit, async () => {
-        const raw = assign.elements.source.value.trim();
-        let fragment;
-        try { fragment = new URL(raw, location.href).hash; }
-        catch { throw new Error('Вставь полную ссылку на домашку или её часть с #set= или #hw=.'); }
-        await cloud.request(`${path}/assignments`, { method: 'POST', data: { title: assign.elements.title.value, fragment } });
-        if (ticket !== view || active !== selection) return;
-        await openStudent();
-        notice('Домашка появилась в кабинете ученика.');
-      });
-      const rotate = button('Заменить код ученика');
-      const rotatedKey = element('div', undefined, 'issued-key');
-      rotate.onclick = withAction(rotate, async () => {
-        if (!confirm('Старый код перестанет работать. Выдать новый код?')) return;
-        const { key } = await cloud.request(`${path}/key`, { method: 'POST' });
-        if (ticket === view && active === selection) showIssuedKey(key, rotatedKey);
-      });
-      actions.append(assign, rotate, rotatedKey);
-      journal.replaceChildren(actions, assignmentList(data.assignments, data.results, false), resultList(data.results, studentId));
+  function studentDesk(data) {
+    profile.textContent = data.student.name;
+    document.title = 'Мои задания · INVARIANT';
+    const container = el('div',null,'student-desk');
+    container.append(el('h1','Мои задания'),el('p',data.student.name,'mobile-name muted'));
+    const todo = [], sent = [], checked = [];
+    const recent = new Map();
+    for (const result of data.results) {
+      if (!recent.has(result.assignment_id)) recent.set(result.assignment_id,result);
     }
-    select.onchange = withAction(select, openStudent);
-    form.onsubmit = withAction(create, async () => {
-      const { student, key } = await cloud.request('students', { method: 'POST', data: { name: form.elements.name.value } });
-      if (ticket !== view) return;
-      form.reset();
-      select.append(new Option(student.name, student.id));
-      select.value = student.id;
-      showIssuedKey(key, createdKey);
-      await openStudent();
-    });
-  }
-
-  async function show(user) {
-    const ticket = ++view;
-    loginPanel.hidden = true;
-    signOut.hidden = false;
-    heading.textContent = user.role === 'teacher' ? 'Журнал преподавателя' : 'Кабинет ученика';
-    notice('Загружаем…');
-    if (user.role === 'teacher') await teacherPanel(ticket);
-    else {
-      const data = await cloud.request('me');
-      if (ticket !== view) return;
-      heading.textContent = `Кабинет · ${data.student.name}`;
-      workspace.replaceChildren(assignmentList(data.assignments, data.results, true), resultList(data.results));
+    for (const item of data.assignments) {
+      const result = recent.get(item.id);
+      const group = !result ? todo : result.note ? checked : sent;
+      const href = 'practice.html?assignment=' + encodeURIComponent(item.id);
+      const row = workRow(item,result);
+      const anchor = link('',href,'work-link');
+      anchor.append(row.firstChild,el('span',result ? 'Открыть' : 'Решать',result ? 'subtle-action' : 'primary'));
+      row.prepend(anchor);
+      group.push(row);
     }
-    if (ticket === view) notice('');
+    const ids = new Set(data.assignments.map(item=>item.id));
+    const other = data.results.filter(result=>!ids.has(result.assignment_id)).map(result=>workRow(result,result));
+    if (todo.length) container.append(list('Нужно сделать',todo));
+    if (sent.length) container.append(list('На проверке',sent));
+    if (checked.length) container.append(list('Проверено',checked));
+    if (other.length) container.append(list('Другие работы',other));
+    if (!data.assignments.length && !other.length) {
+      const empty = el('section',null,'empty');
+      empty.append(el('h2','Пока нет заданий'),el('p','Здесь появятся работы, которые назначит преподаватель.','muted'),
+        link('Открыть задачник','courses.html','subtle-action'));
+      container.append(empty);
+    }
+    workspace.replaceChildren(container);
   }
 
-  signOut.onclick = () => loggedOut();
-  loginForm.onsubmit = withAction(loginForm.querySelector('button'), async () => {
-    const user = await cloud.login(loginForm.elements.accessKey.value.trim());
-    loginForm.reset();
-    try { await show(user); }
-    catch (error) { loggedOut(error.message); }
+  async function start(key) {
+    const ticket = ++current;
+    clearTimeout(timeout);
+    slot.replaceChildren();
+    window.onmessage = null;
+    const token = typeof key === 'string' ? key : cloud.session()?.key;
+    if (!token) return signIn();
+    notice('Открываем кабинет…');
+    try {
+      const user = await cloud.login(token);
+      if (ticket !== current) return;
+      document.body.className = 'signed';
+      nav.hidden = workspace.hidden = false;
+      if (user.role === 'student') {
+        const data = await cloud.request('me?view=list');
+        if (ticket !== current) return;
+        studentDesk(data);
+      } else if (user.role === 'teacher') {
+        const { openDesk } = await import('./teaching-desk.js');
+        if (ticket !== current) return;
+        await openDesk({cloud,workspace,dialog,profile,el,button,link,list,workRow,notice,fail,active:()=>ticket === current});
+      } else throw new Error('Не удалось открыть кабинет.');
+      if (ticket === current) notice('');
+    } catch (error) {
+      if (ticket !== current) return;
+      if (!cloud.session()) signIn(error.message);
+      else fail(error);
+    }
+  }
+  document.querySelector('#sign-out').onclick = async () => {
+    const logout = cloud.logout();
+    signIn();
+    const ticket = current;
+    try { await logout; }
+    catch { if (current === ticket) notice('Вы вышли на этом устройстве. Сервер не подтвердил завершение сеанса.'); }
+  };
+  window.addEventListener('pagehide',() => {
+    ++current;
+    if (dialog.open) dialog.close();
+    dialog.replaceChildren();
+    workspace.replaceChildren();
+    profile.textContent = '';
   });
-  cloud.service().then(async endpoint => {
-    if (!endpoint) return notice('Облачный кабинет ещё настраивается.');
-    const user = cloud.session();
-    if (user) await show(user);
-    else loggedOut();
-  }).catch(error => loggedOut(error.message));
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+  if (cloud.session()?.key) document.body.className = 'signed';
+  start();
 })();

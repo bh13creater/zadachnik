@@ -1,16 +1,16 @@
 :root {
   color-scheme: light;
-  --ui-page: #f4f3ed;
-  --ui-surface: #fffefa;
-  --ui-subtle: #eeeee6;
-  --ui-text: #202922;
-  --ui-secondary: #414d44;
-  --ui-muted: #566257;
-  --ui-border: #d8dcd1;
-  --ui-border-strong: #808d81;
-  --ui-accent: #28543e;
+  --ui-page: #f3f6fc;
+  --ui-surface: #ffffff;
+  --ui-subtle: #edf2fa;
+  --ui-text: #16243c;
+  --ui-secondary: #394965;
+  --ui-muted: #52617b;
+  --ui-border: #dce3f0;
+  --ui-border-strong: #8898b2;
+  --ui-accent: #244bd5;
   --ui-accent-ink: #fff;
-  --ui-accent-soft: #e3ebe0;
+  --ui-accent-soft: #e7eeff;
   --ui-success: #216044;
   --ui-success-soft: #e4f1e8;
   --ui-danger: #9b3740;
@@ -29,17 +29,17 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ui-page: #191e1a;
-  --ui-surface: #222a24;
-  --ui-subtle: #2b342d;
-  --ui-text: #f0f2ec;
-  --ui-secondary: #cbd6ca;
-  --ui-muted: #afbfaf;
-  --ui-border: #415043;
-  --ui-border-strong: #77907b;
-  --ui-accent: #b7d8b9;
-  --ui-accent-ink: #1a3524;
-  --ui-accent-soft: #2d4134;
+  --ui-page: #131b2b;
+  --ui-surface: #1a2539;
+  --ui-subtle: #222f47;
+  --ui-text: #edf2fd;
+  --ui-secondary: #d2ddf1;
+  --ui-muted: #b3c2de;
+  --ui-border: #374867;
+  --ui-border-strong: #778eb5;
+  --ui-accent: #a5bfff;
+  --ui-accent-ink: #102653;
+  --ui-accent-soft: #263961;
   --ui-success: #a1d7af;
   --ui-success-soft: #263d2e;
   --ui-danger: #ffb1b3;

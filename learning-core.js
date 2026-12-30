@@ -5,13 +5,35 @@ const norm=v=>String(v??'').trim().replace(/−/g,'-').replace(/,/g,'.');
 const numeric=v=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(norm(v))&&Number.isFinite(Number(norm(v)));
 const isTerms=r=>r?.[8]?.format==='terms'||((r?.[3]==='m'||(r?.[2]==='23'&&r[3]==='q'))&&/^\d+$/.test(String(r[4]))&&/пропуск/i.test(r[6]));
 const checkable=r=>!!r&&(['b','m'].includes(r[3])||isTerms(r))&&numeric(r[4]);
+const unorderedAnswer=r=>!isTerms(r)&&(r[8]?.answerOrder==='any'||(r[1]>=10112&&r[1]<=10116));
+function answerOptions(r) {
+ if (!checkable(r) || isTerms(r)) return null;
+ const multiple=r[3]==='m' && unorderedAnswer(r);
+ if (!multiple && r[3]!=='b') return null;
+ let prompt=r[6], choices=r[8]?.choices;
+ if (!choices) {
+  // A numbered list alone could be measurements or subquestions, not answers.
+  if (!multiple && !/Запиши номер ответа\.?\s*$/i.test(prompt)) return null;
+  const text=prompt.replace(/\s*Запиши номер ответа\.?\s*$/i,'');
+  const markers=[...text.matchAll(/(?:^|\s)(\d{1,2})\)\s+/gu)];
+  if (markers.length<2 || markers.some((m,i)=>m[1]!==String(i+1))) return null;
+  prompt=text.slice(0,markers[0].index).trim();
+  choices=markers.map((m,i)=>text.slice(m.index+m[0].length,markers[i+1]?.index).trim().replace(/;$/,''));
+  if (!prompt || choices.some(text=>/\[рисунок\]|\[формула\]/i.test(text))) return null;
+ }
+ if (!Array.isArray(choices) || choices.length<2 || choices.length>(multiple?9:10) ||
+     !choices.every(text=>typeof text==='string' && text.trim())) return null;
+ const keys=multiple?[...String(r[4])]:[String(r[4])];
+ if (keys.some(key=>!/^([1-9]|10)$/.test(key)||Number(key)>choices.length) || new Set(keys).size!==keys.length) return null;
+ return {prompt,choices,multiple,numbersOnly:choices.every((text,i)=>text.trim()===String(i+1))};
+}
 function correct(r,value){
  if(!checkable(r))return null;
  const g=norm(value),a=norm(r[4]);
  if(r[3]==='m'||isTerms(r)){
   const digits=String(value??'').trim().replace(/[\s;,]/g,'');
   if(!/^\d+$/.test(digits))return false;
-  const unordered=!isTerms(r)&&(r[8]?.answerOrder==='any'||(r[1]>=10112&&r[1]<=10116));
+  const unordered=unorderedAnswer(r);
   return unordered?digits.split('').sort().join('')===a.split('').sort().join(''):digits===a;
  }
  if (r[8]?.answerDecimals===2) return numeric(g)&&Number(g).toFixed(2)===Number(a).toFixed(2);
@@ -44,5 +66,5 @@ function markBrokenFigures(container) {
   if(img.complete&&!img.naturalWidth)showError();
  }
 }
-const api={norm,numeric,isTerms,checkable,correct,summary,snapshotRow,isFigure,conditionHTML,markBrokenFigures,escapeHtml};root.OgeCore=api;if(typeof module!=='undefined')module.exports=api;
+const api={norm,numeric,isTerms,checkable,answerOptions,correct,summary,snapshotRow,isFigure,conditionHTML,markBrokenFigures,escapeHtml};root.OgeCore=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

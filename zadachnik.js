@@ -85,7 +85,6 @@ const isRight=OgeCore.correct;
 function taskNumber(r){return r[8]?.number||r[8]?.label||'?'}
 function taskLabel(r){return r[8]?.label||`Блок ${r[2]} · №${taskNumber(r)}`}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const fmtText=t=>esc(t).replace(/\[рисунок\]/g,'<span class="pic">рисунок</span>').replace(/\[формула\]/g,'<span class="pic">формула</span>');
 function fmtRow(r){let k=0;const imgs=r[7]||[];let body=r[6];
  if([80176,35380,38211].includes(r[0])){body=body.split("|")[0].trim();if(r[0]===35380)body=body.replace("2t2","2t²");body+="\nВ ответе запиши сначала номер изменения "+(r[0]===38211?"модуля скорости, затем — модуля ускорения.":"модуля ускорения, затем — модуля скорости.")}
  if(r[8]?.fipi)body=body.replace(/\n*\[рисунок\]\n*/g,'[рисунок]');
@@ -109,6 +108,7 @@ async function copy(text,ta){try{await navigator.clipboard.writeText(text);toast
 /* ====== state ====== */
 let view = 'bank';
 const bankParams=new URLSearchParams(location.search);
+const personalWork=bankParams.has('assignment');
 const sectionParam=bankParams.get('section');
 const blockRef=bankParams.get('block');
 const codeParam=(bankParams.get('code')||'').slice(0,32);
@@ -136,9 +136,11 @@ const bank = {
 };
 let fipiSolved=new Set(LS.get('mk_fipi_solved',[]));
 const runs = { test: null, hw: null };
-const drafts = OgeDrafts.store({
+const practiceDrafts = OgeDrafts.store({
+ get length(){return localStorage.length}, key:i=>localStorage.key(i),
  getItem:key=>localStorage.getItem(key), setItem:(key,value)=>localStorage.setItem(key,value), removeItem:key=>localStorage.removeItem(key),
 });
+let drafts = practiceDrafts;
 let testTimer;
 
 let boardRequest;
@@ -160,6 +162,7 @@ new ResizeObserver(()=>document.body.style.setProperty('--topbar-height',`${stud
 const tabs=document.getElementById('tabs');
 const studyTabs=[...tabs.querySelectorAll('.tab')];
 function setView(next){
+ if (personalWork) return;
  const focusWasInView=V.contains(document.activeElement);
  view=next;
  for(const tab of studyTabs){
@@ -538,7 +541,12 @@ const timeLeft = run => Math.max(0, run.limit - Math.floor((Date.now() - run.sta
 const fmtTime = seconds => `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;
 const answer = (run, id) => run.answers[id] || '';
 const runTask = (run,id) => run.kind==='hw' ? run.taskRows?.[id] : byId[id];
-const savedNotice = run => run.persistError ? 'Браузер не сохранил все ответы. Оставь страницу открытой и скопируй результат после сдачи.' : 'Ответы сохраняются в этом браузере.';
+function savedNotice(run) {
+ if (run.cloudAssignmentId) return run.persistError
+  ? 'Не удалось сохранить черновик. Не закрывай страницу до отправки.'
+  : 'Черновик хранится в этой вкладке до выхода из аккаунта.';
+ return run.persistError ? 'Браузер не сохранил все ответы. Оставь страницу открытой и скопируй результат после сдачи.' : 'Ответы сохраняются в этом браузере.';
+}
 function syncAnswers(run) {
  try {
   drafts.restoreAnswers(run);
@@ -554,31 +562,88 @@ function updateFilled(run) {
  V.querySelector('#answer-progress').setAttribute('aria-valuenow',filled);
  V.querySelector('#save-run').textContent = savedNotice(run);
 }
+// Keep large uploaded files outside the serializable run and its answer code.
+let assignmentImages = {};
+function questionText(row, options) {
+ const display = row.slice();
+ if (options) display[6]=options.prompt;
+ if (row[8]?.attachment) display[7]=[assignmentImages[row[0]]];
+ return fmtRow(display);
+}
+function choiceFields(options,id,number,value) {
+ const {choices,multiple,numbersOnly}=options;
+ const items=choices.map((choice,i)=>{
+  const key=String(i+1);
+  const label=numbersOnly ? key : `<span>${key}.</span> ${esc(choice)}`;
+  if (multiple) return `<button type="button" class="answer-choice" data-choice="${key}" aria-pressed="${value.includes(key)}">${label}</button>`;
+  return `<label class="answer-choice"><input type="radio" name="answer-${id}" value="${key}" autocomplete="off" ${value===key?'checked':''}>${label}</label>`;
+ }).join('');
+ return `<div class="answer-options${numbersOnly?' compact-options':''}" role="group" aria-label="Варианты ответа к заданию ${number}">${items}</div>`;
+}
+function displayAnswer(options,value) {
+ const text=String(value ?? '');
+ if (!options || options.numbersOnly || options.multiple || !/^(?:[1-9]|10)$/.test(text)) return esc(text);
+ const option=options.choices[Number(text)-1];
+ return option ? `${text}. ${esc(option)}` : esc(text);
+}
+function answerKey(row) {
+ if (!checkable(row)) return '<p class="answer-key">Проверит преподаватель</p>';
+ return `<p class="answer-key">Правильный ответ — <strong>${displayAnswer(OgeCore.answerOptions(row),row[4])}</strong></p>`;
+}
+function syncChoiceButtons(question,value) {
+ for (const button of question.querySelectorAll('[data-choice]')) {
+  button.setAttribute('aria-pressed',String(value.includes(button.dataset.choice)));
+ }
+}
+function renderQuestion(run,id,index) {
+ const row=runTask(run,id), value=answer(run,id), number=index+1;
+ const personal=!!run.cloudAssignmentId;
+ const title=personal ? `Задание ${number}` : `№${number} · ${taskLabel(row)}`;
+ const options=OgeCore.answerOptions(row);
+ const field=options && !options.multiple ? '' : checkable(row)
+  ? `<input type="text" inputmode="${['m','terms'].includes(taskGroup(row))?'text':'decimal'}" autocomplete="off" name="answer-${id}" maxlength="150" placeholder="${options?'Номера ответов':'Ответ'}" value="${esc(value)}" aria-label="Ответ к задаче ${number}" id="q${id}">`
+  : `<label class="study-written">${personal?'Решение':'Решение — проверит преподаватель'}
+    <textarea rows="4" name="solution-${id}" autocomplete="off" maxlength="2000" placeholder="${personal?'Запиши ход решения…':'Рисунок словами, закон, вычисления и вывод'}" aria-label="Решение задачи ${number}" id="q${id}">${esc(value)}</textarea></label>`;
+ const resources=personal ? '' : `
+  ${row[1]?`<a href="${esc(link(row))}" target="_blank" rel="noopener">Условие ↗</a>`:''}
+  <b class="src ${row[5]}">${SRC[row[5]]}</b>
+  ${run.kind==='hw'?'<button class="btn small" type="button" data-frog-task>Спросить лягушку</button>':''}`;
+ return `<div class="q${value.trim()?' filled':''}" data-id="${id}">
+  <div class="qn">${esc(title)}</div><p class="tt">${questionText(row,options)}</p>
+  ${options?choiceFields(options,id,number,value):''}
+  ${field||resources?`<div class="tr">${field}${resources}</div>`:''}</div>`;
+}
 function renderRun(run) {
  syncAnswers(run);
+ const personal = !!run.cloudAssignmentId;
  V.innerHTML = `<section class="view study-run">
   <div class="hero study-heading">
-  <h1>${esc(run.title)}</h1><p class="lead">В коротких заданиях введи число без единиц или номера утверждений. В развёрнутых запиши ход решения. Если решаешь на бумаге, укажи «решение на фото».</p></div>
-  ${run.kind==='hw' ? `<label class="study-name" for="study-name">Твоё имя<input id="study-name" maxlength="40" value="${esc(myName)}" autocomplete="given-name"></label>` : ''}
+  <h1>${esc(run.title)}</h1>${personal ? '' : '<p class="lead">В коротких заданиях введи число без единиц или номера утверждений. В развёрнутых запиши ход решения. Если решаешь на бумаге, укажи «решение на фото».</p>'}</div>
+  ${run.kind==='hw' && !personal ? `<label class="study-name" for="study-name">Твоё имя<input id="study-name" maxlength="40" value="${esc(myName)}" autocomplete="given-name"></label>` : ''}
   <p id="save-run" class="study-save" role="status"></p>
   <div class="testhead">
    <div class="study-progress"><span class="study-progress-label">Ответы <strong id="fc"></strong></span><div class="bigprog" id="answer-progress" role="progressbar" aria-label="Заполненные ответы" aria-valuemin="0" aria-valuemax="${run.ids.length}"><i id="bp"></i></div></div>
    ${run.limit?`<span class="timer" id="timer" aria-label="Оставшееся время">${fmtTime(timeLeft(run))}</span>`:''}
-   <button class="btn primary small" id="fin">Сдать</button>
+   <button class="btn primary small" id="fin" ${personal&&run.ids.length<=2?'hidden':''}>${personal?'Отправить':'Сдать'}</button>
    <p id="submit-top" class="study-warning" role="status" hidden></p>
   </div>
-  <div class="study-questions">${run.ids.map((id,i)=>{
-   const row = runTask(run,id), value = answer(run,id), title = `№${i+1} · ${taskLabel(row)}`;
-   return `<div class="q${value.trim()?' filled':''}" data-id="${id}"><div class="qn">${esc(title)}</div><p class="tt">${fmtRow(row)}</p><div class="tr">${checkable(row)?`<input type="text" inputmode="${['m','terms'].includes(taskGroup(row))?'text':'decimal'}" maxlength="150" placeholder="ответ" value="${esc(value)}" aria-label="Ответ к задаче ${i+1}" id="q${id}">`:`<label class="study-written">Решение — проверит преподаватель<textarea rows="4" maxlength="2000" placeholder="Рисунок словами, закон, вычисления и вывод" aria-label="Решение задачи ${i+1}" id="q${id}">${esc(value)}</textarea></label>`}${row[1]?`<a href="${link(row)}" target="_blank" rel="noopener">Условие ↗</a>`:''}<b class="src ${row[5]}">${SRC[row[5]]}</b>${run.kind==='hw'?'<button class="btn small" type="button" data-frog-task>Спросить лягушку</button>':''}</div></div>`;
-  }).join('')}</div>
+  <div class="study-questions">${run.ids.map((id,i)=>renderQuestion(run,id,i)).join('')}</div>
   <p id="submit-bottom" class="study-warning" role="status" hidden></p>
-  <div class="study-actions"><button class="btn primary" id="fin2">Сдать и проверить</button><button class="btn ghost" id="quit">${run.kind==='hw'?'Сменить домашку':'Закончить без сдачи'}</button></div>
+  <div class="study-actions"><button class="btn primary" id="fin2">${personal?'Отправить на проверку':'Сдать и проверить'}</button>${personal?'':`<button class="btn ghost" id="quit">${run.kind==='hw'?'Сменить домашку':'Закончить без сдачи'}</button>`}</div>
  </section>`;
  const name = V.querySelector('#study-name');
  if (name) name.oninput = () => { myName=name.value.trim(); LS.set('mk_name',myName); };
+ V.querySelectorAll('[data-choice]').forEach(button=>button.onclick=()=>{
+  const question=button.closest('.q');
+  const input=question.querySelector('input');
+  button.setAttribute('aria-pressed',String(button.getAttribute('aria-pressed')!=='true'));
+  input.value=[...question.querySelectorAll('[data-choice][aria-pressed=true]')].map(item=>item.dataset.choice).join('');
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+ });
  V.querySelectorAll('.q input,.q textarea').forEach(input => input.oninput = () => {
   const question = input.closest('.q'), id = Number(question.dataset.id);
   run.answers[id] = input.value;
+  syncChoiceButtons(question,input.value);
   try {
    drafts.write(run,id,input.value);
    delete run.unsaved[id];
@@ -606,7 +671,7 @@ function renderRun(run) {
    finish(run);
   };
  }
- V.querySelector('#quit').onclick = event => {
+ if (!personal) V.querySelector('#quit').onclick = event => {
   if (run.kind === 'test' && !event.currentTarget.dataset.confirm) {
    event.currentTarget.dataset.confirm = 'yes';
    event.currentTarget.textContent = 'Сбросить этот вариант';
@@ -637,7 +702,7 @@ function finish(run) {
  run.dur = Math.round((Date.now()-run.start)/1000);
  run.res = run.ids.map(id => {
   const value = answer(run,id), ok = isRight(runTask(run,id),value);
-  if (ok !== null && value.trim()) {
+  if (!run.cloudAssignmentId && ok !== null && value.trim()) {
    const attempt = tries[id] || [0,0];
    attempt[0]++;
    if (ok) { attempt[1]++; solved.add(id); }
@@ -649,17 +714,20 @@ function finish(run) {
  run.code = OgeAssignments.encode('RES-', {v:3,n:run.name,k:run.kind,t:run.title,s:run.start,d:run.dur,h:run.assignment||undefined,
   f:run.kind==='hw'?(run.homeworkHash||run.draftId):undefined,
   r:run.res.map(([id,value,ok])=>[id.toString(36),value.slice(0,2000),ok])});
- history = LS.get('mk_hist', history);
- if (!history.some(record => record.code === run.code)) history.unshift({k:run.kind,t:run.title,s:run.start,d:run.dur,sc:stats.correct,n:stats.automatic,pending:stats.pending,code:run.code});
- history = history.slice(0,60);
+ if (!run.cloudAssignmentId) {
+  history = LS.get('mk_hist', history);
+  if (!history.some(record => record.code === run.code)) history.unshift({k:run.kind,t:run.title,s:run.start,d:run.dur,sc:stats.correct,n:stats.automatic,pending:stats.pending,code:run.code});
+  history = history.slice(0,60);
+  saveAll();
+ }
  if (saveRun(run)) {
   try { drafts.discardAnswers(run); } catch {}
  }
- saveAll();
  if (run.kind === 'test') updateTimer();
  if (view !== run.kind) document.body.dataset.frogAssessment = runs.test && !runs.test.done?'active':'inactive';
  if (view === run.kind) {
   render();
+  if (run.cloudAssignmentId) sendAssignedWork(run);
   V.querySelector('h1')?.focus({preventScroll:true});
   window.scrollTo(0,0);
  }
@@ -671,6 +739,7 @@ const resultStates={
  pending:{label:'Ждёт проверки',symbol:'◷'},
 };
 function renderResult(run) {
+ if (run.cloudAssignmentId) return renderAssignedResult(run);
  const answers=(run.res||[]).map(([id,value,ok])=>({id,value,state:!String(value||'').trim()?'empty':ok===null?'pending':ok?'correct':'error'}));
  const counts={correct:0,error:0,empty:0,pending:0};
  for(const answer of answers)counts[answer.state]++;
@@ -681,7 +750,7 @@ function renderResult(run) {
  <div class="panel result-share"><h2>Отправь преподавателю</h2><p>${run.persistError?'Браузер не сохранил результат. Скопируй сообщение сейчас.':'Скопируй сообщение и приложи фотографии бумажных решений.'}</p><textarea id="msg" rows="4" aria-label="Сообщение преподавателю" readonly>${esc(msg)}</textarea><button class="btn primary" id="cp">Скопировать сообщение</button>${window.OgeCloud?.session()?.role==='student'?'<button class="btn" id="save-in-cloud">Сохранить в кабинете</button><p id="cloud-save-status" role="status"></p>':''}</div>
  <div class="rlist">${answers.map(({id,value,state},i)=>{
   const row=runTask(run,id), {label,symbol}=resultStates[state];
-  return `<article class="ri result-${state}"><div class="result-card-heading"><b>№${i+1} · ${esc(row?taskLabel(row):'Задание')}</b><span class="result-status"><span aria-hidden="true">${symbol}</span>${label}</span></div>${row?`<p>${fmtText(row[6].slice(0,220))}</p>`:''}${state==='empty'?'':`<p class="result-answer">Твой ответ: ${esc(value)}</p>`}${state==='error'&&row?`<p>Правильный ответ: ${esc(row[4])}</p>`:''}${row?.[1]?`<a href="${link(row)}" target="_blank" rel="noopener">Разбор ↗</a>`:''}</article>`;
+  return `<article class="ri result-${state}"><div class="result-card-heading"><b>№${i+1} · ${esc(row?taskLabel(row):'Задание')}</b><span class="result-status"><span aria-hidden="true">${symbol}</span>${label}</span></div>${row?`<p>${questionText(row)}</p>`:''}${state==='empty'?'':`<p class="result-answer">Твой ответ — ${displayAnswer(OgeCore.answerOptions(row),value)}</p>`}${answerKey(row)}${row?.[1]?`<a href="${esc(link(row))}" target="_blank" rel="noopener">Разбор ↗</a>`:''}</article>`;
  }).join('')}</div>
  <div class="study-actions"><button class="btn" id="again">${run.kind==='hw'?'К домашкам':'Новый вариант'}</button><button class="btn" id="toprog">Мой прогресс</button></div></section>`;
  V.querySelector('#cp').onclick=()=>copy(msg,V.querySelector('#msg'));
@@ -733,18 +802,22 @@ async function homeworkRows(hw) {
  }));
 }
 let homeworkOpenRequest=0;
-async function openHomework(text, cloudAssignmentId = null) {
+async function openHomework(text, assigned = null) {
+ const cloudAssignmentId = assigned?.id || null;
  const request=++homeworkOpenRequest;
  const hw=OgeAssignments.homework(text);
  const homeworkHash = await OgeAssignments.homeworkHash(hw.code);
  const draftId = cloudAssignmentId ? `${homeworkHash}_${cloudAssignmentId}` : homeworkHash;
  const legacy = cloudAssignmentId ? null : drafts.legacyHomework(hw.code);
  const active = drafts.active('hw');
- const saved = drafts.homework(draftId) || (!cloudAssignmentId && !active?.cloudAssignmentId && active?.hw === hw.code ? active : null);
+ const saved = drafts.homework(draftId) || (cloudAssignmentId
+  ? practiceDrafts.assignedLegacy(homeworkHash, cloudAssignmentId)
+  : active?.hw === hw.code ? active : null);
  const taskRows=hw.ids.every(id=>saved?.taskRows?.[id]?.[0]===id)?saved.taskRows:await homeworkRows(hw);
  if(request!==homeworkOpenRequest)return null;
  const run = {kind:'hw',title:hw.title,answers:{},start:legacy?.start||Date.now(),limit:0,done:false,...saved,
   ids:hw.ids,taskRows,hw:hw.code,draftId,homeworkHash,cloudAssignmentId,assignment:hw.assignment,unsaved:{}};
+ if (assigned) run.title = assigned.title;
  if (!saved && legacy?.answers) run.answers = {...legacy.answers};
  syncAnswers(run);
  runs.hw = run;
@@ -776,7 +849,9 @@ function renderHw() {
  };
 }
 /* ====== PROGRESS ====== */
-function renderProg(){const att=Object.values(tries).reduce((a,t)=>a+t[0],0),cor=Object.values(tries).reduce((a,t)=>a+t[1],0);
+function renderProg(){
+ const publicHistory=practiceDrafts.practiceHistory(history);
+ const att=Object.values(tries).reduce((a,t)=>a+t[0],0),cor=Object.values(tries).reduce((a,t)=>a+t[1],0);
  const [fipiDone]=fipiStats([...combinedBlocks.values()].flatMap(block=>block.rows));
  V.innerHTML=`<section class="view"><div class="hero"><h1>Прогресс</h1><p class="lead">Занятия в этом браузере</p>
  <dl class="stats">
@@ -784,13 +859,13 @@ function renderProg(){const att=Object.values(tries).reduce((a,t)=>a+t[0],0),cor
   <div><dt>Решено в подборке ФИПИ</dt><dd data-fipi-progress>${formatCount(fipiDone)}</dd></div>
   <div><dt>Попытки</dt><dd>${formatCount(att)}</dd></div>
   <div><dt>Точность</dt><dd>${att?Math.round(cor/att*100):0}%</dd></div>
-  <div><dt>Тесты и домашки</dt><dd>${formatCount(history.length)}</dd></div>
+  <div><dt>Тесты и домашки</dt><dd>${formatCount(publicHistory.length)}</dd></div>
  </dl></div>
  <div class="grid2"><div class="panel"><h2 class="h2">По открытым урокам</h2>${Object.keys(LESSONS).filter(isOpen).map(l=>{const [s,n]=lessonStats(l);return `<div class="prow"><span>${l==="X"?"Бонус":"Урок "+l} · ${LESSONS[l][0]}</span><div class="meter"><i style="width:${n?s/n*100:0}%"></i></div><span class="num muted" style="text-align:right">${s}/${n}</span></div>`}).join("")}</div>
- <div class="panel"><h2 class="h2">История</h2>${history.length?`<div class="tablewrap"><table><thead><tr><th>Дата</th><th>Работа</th><th>Итог</th><th></th></tr></thead><tbody>${history.map((h,i)=>`<tr><td class="num">${new Date(h.s).toLocaleDateString("ru-RU",{day:"2-digit",month:"2-digit"})}</td><td>${esc(h.t)}</td><td class="num">${h.n?`${h.sc}/${h.n}`:"ручная проверка"}${h.pending?` · ждут: ${h.pending}`:""}</td><td><button class="linkbtn" data-code="${i}">Код</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="t2">Здесь появятся результаты тестов и домашних работ.</p>`}
+ <div class="panel"><h2 class="h2">История</h2>${publicHistory.length?`<div class="tablewrap"><table><thead><tr><th>Дата</th><th>Работа</th><th>Итог</th><th></th></tr></thead><tbody>${publicHistory.map((h,i)=>`<tr><td class="num">${new Date(h.s).toLocaleDateString("ru-RU",{day:"2-digit",month:"2-digit"})}</td><td>${esc(h.t)}</td><td class="num">${h.n?`${h.sc}/${h.n}`:"ручная проверка"}${h.pending?` · ждут: ${h.pending}`:""}</td><td><button class="linkbtn" data-code="${i}">Код</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="t2">Здесь появятся результаты тестов и домашних работ.</p>`}
  <div id="codebox"></div></div></div>
  <div style="margin-top:18px"><button class="btn ghost small pink" id="reset">Очистить практику и историю</button></div></section>`;
- V.querySelectorAll("[data-code]").forEach(b=>b.onclick=()=>{const h=history[+b.dataset.code];V.querySelector("#codebox").innerHTML=`<textarea rows="3" readonly style="margin-top:10px">${esc(h.code)}</textarea>`;copy(h.code,V.querySelector("#codebox textarea"))});
+ V.querySelectorAll("[data-code]").forEach(b=>b.onclick=()=>{const h=publicHistory[+b.dataset.code];V.querySelector("#codebox").innerHTML=`<textarea rows="3" readonly style="margin-top:10px">${esc(h.code)}</textarea>`;copy(h.code,V.querySelector("#codebox textarea"))});
  V.querySelector("#reset").onclick=e=>{const b=e.currentTarget;if(!b.dataset.sure){b.dataset.sure=1;b.textContent="Точно сбросить? Нажми ещё раз";return}solved=new Set();tries={};history=[];saveAll();renderProg();toast("Прогресс сброшен")}}
 const lightbox=document.getElementById('lb');
 document.addEventListener('click',event=>{
@@ -816,17 +891,15 @@ async function openLinkedHomework() {
  V.innerHTML='<section class="view"><div class="hero"><h1>Домашка</h1></div><div class="panel study-form"><p id="study-loading" role="status">Загружаем задания…</p><div><button class="btn primary" id="retry-homework" hidden>Попробовать снова</button></div></div></section>';
  const status = V.querySelector('#study-loading'), retry=V.querySelector('#retry-homework');
  try {
-  const issued = new URLSearchParams(location.search).get('assignment');
-  const cloudAssignmentId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(issued || '') ? issued : null;
-  await openHomework(code || (await OgePublished.load(preset)).code, cloudAssignmentId);
+  await openHomework(code || (await OgePublished.load(preset)).code);
   if (status.isConnected) render();
  } catch (error) {
   if (status.isConnected) {status.textContent=error.message;retry.hidden=false;retry.onclick=openLinkedHomework;}
  }
  return true;
 }
-window.addEventListener('hashchange', () => { openLinkedBoard(); openLinkedHomework(); });
-window.addEventListener('storage', event => {
+if (!personalWork) window.addEventListener('hashchange', () => { openLinkedBoard(); openLinkedHomework(); });
+if (!personalWork) window.addEventListener('storage', event => {
  const run = runs[view];
  if (!run || run.done || !event.key) return;
  if (run.kind === 'hw' && event.key === `mk_hwa_${run.draftId}`) {
@@ -836,6 +909,12 @@ window.addEventListener('storage', event => {
  const id = run.ids.find(id => drafts.answerKey(run,id) === event.key);
  if (id === undefined || event.newValue === null || Object.hasOwn(run.unsaved,id)) return;
  run.answers[id] = event.newValue;
+ const question=V.querySelector(`.q[data-id="${id}"]`);
+ if (question) {
+  syncChoiceButtons(question,event.newValue);
+  question.querySelectorAll('input[type=radio]').forEach(option=>option.checked=option.value===event.newValue);
+  question.classList.toggle('filled',!!event.newValue.trim());
+ }
  const input = document.getElementById(`q${id}`);
  if (input && document.activeElement !== input) {
   input.value = event.newValue;
@@ -845,10 +924,14 @@ window.addEventListener('storage', event => {
  updateFilled(run);
 });
 
-render();
-openLinkedBoard();
+if (personalWork) {
+ setupAssignedWork();
+} else {
+ render();
+ openLinkedBoard();
+}
 const embedded = new URLSearchParams(location.search).has('workspace');
-if (!embedded) (async () => {
+if (!personalWork && !embedded) (async () => {
  const savedLessons = Promise.all(Object.entries(keys).map(async ([l,code]) => {
   if (!lockedLesson(l) || isOpen(l)) return;
   try { openLesson(l,await decryptLesson(l,code)); } catch (error) { console.warn(`Блок ${l} недоступен`,error.name); }
@@ -869,7 +952,7 @@ if (!embedded) (async () => {
    if (await openLinkedHomework()) return;
    const saved = drafts.active('hw');
    if (!runs.hw && saved?.hw && !saved.done) {
-    try { await openHomework(saved.hw, saved.cloudAssignmentId); }
+    try { await openHomework(saved.hw); }
     catch (error) { toast(error.message); }
    }
   })(),
@@ -880,3 +963,115 @@ if (!embedded) (async () => {
   else render();
  } else if (view==='test' && runs.test) render();
 })().catch(error=>toast(error.message));
+
+/* Personal assignments are resolved only against the authenticated student's dashboard. */
+function setupAssignedWork() {
+ view='hw';
+ document.documentElement.classList.add('assigned-work');
+ document.documentElement.dataset.theme='light';
+ document.querySelector('meta[name="theme-color"]').content='#f3f6fc';
+ document.title='Домашняя работа · INVARIANT';
+ studyTopbar.innerHTML='<a class="to-assignments" href="index.html">К заданиям</a>';
+ V.removeAttribute('role');
+ V.removeAttribute('aria-labelledby');
+ V.tabIndex=-1;
+ if (location.hash) historyReplace();
+ window.addEventListener('pagehide',()=>{
+  homeworkOpenRequest++;
+  if (lightbox.open) lightbox.close();
+  lightbox.querySelector('img').removeAttribute('src');
+  V.replaceChildren();
+  runs.hw=null;
+  assignmentImages={};
+ });
+ window.addEventListener('pageshow',event=>{ if (event.persisted) location.reload(); });
+ loadAssignedWork();
+}
+
+async function loadAssignedWork() {
+ V.innerHTML='<div class="assigned-loading"><p role="status">Загружаем задания…</p><button class="btn" type="button" hidden>Попробовать снова</button></div>';
+ const status=V.querySelector('[role="status"]');
+ const retry=V.querySelector('button');
+ const id=bankParams.get('assignment');
+ try {
+  if (!OgeCloud.session()) throw new Error('Войди в кабинет и выбери работу в списке заданий.');
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Error('Проверь ссылку на задание.');
+  const {student,item,result}=await OgeCloud.request('me/assignments/'+id);
+  if (!status.isConnected) return;
+  myName=student.name;
+  drafts=OgeDrafts.store(sessionStorage,student.id);
+  const fragment=new URLSearchParams(item.fragment.slice(1));
+  const code=fragment.get('hw') || (await OgePublished.load(fragment.get('set'))).code;
+  if (!status.isConnected) return;
+  const run=await openHomework(code,item);
+  if (!run || !status.isConnected) return;
+  assignmentImages=item.images || {};
+  for (const task of Object.values(run.taskRows)) {
+   if (task[8]?.attachment && !OgeCore.isFigure(assignmentImages[task[0]])) {
+    throw new Error('Не загрузился рисунок к заданию. Попробуй снова.');
+   }
+  }
+  if (result) {
+   run.done=true;
+   run.submitted=result;
+  }
+  render();
+ } catch (error) {
+  status.textContent=error.status===401 ? 'Войди в кабинет ещё раз и открой работу.' : error.message;
+  retry.hidden=!OgeCloud.session();
+  retry.onclick=loadAssignedWork;
+ }
+}
+
+function renderAssignedResult(run) {
+ const result=run.submitted;
+ const summary=result?.automatic ? `<p>Автопроверка — верно ${result.correct} из ${result.automatic}</p>` : '';
+ V.innerHTML=`<section class="view">
+  <div class="hero"><h1 tabindex="-1">${esc(run.title)}</h1></div>
+  <div class="assigned-receipt panel">
+   <h2 id="cloud-save-status" role="status">${result ? 'Работа отправлена' : 'Ответы ещё не отправлены'}</h2>
+   ${summary}
+   ${result?.note ? `<p class="assigned-note"><strong>Комментарий преподавателя</strong><br>${esc(result.note)}</p>` : ''}
+   ${result ? '<a href="index.html" class="btn primary">К заданиям</a>' : '<button class="btn primary" type="button" id="save-in-cloud">Отправить на проверку</button>'}
+  </div>
+  <div class="study-questions">${run.ids.map((id,i)=>{
+   const reply=result?.answers?.[i] ?? run.res?.[i]?.[1];
+   const row=runTask(run,id), options=OgeCore.answerOptions(row);
+   return `<article class="q"><h2 class="qn">Задание ${i+1}</h2><p class="tt">${questionText(row)}</p>
+    ${reply===undefined?'':`<p class="assigned-answer">${String(reply).trim()?`Твой ответ — ${displayAnswer(options,reply)}`:'Без ответа'}</p>`}
+    ${result?answerKey(row):''}</article>`;
+  }).join('')}</div>
+ </section>`;
+ const send=V.querySelector('#save-in-cloud');
+ if (send) send.onclick=()=>sendAssignedWork(run);
+}
+
+async function sendAssignedWork(run) {
+ const button=V.querySelector('#save-in-cloud');
+ if (!button || button.disabled) return;
+ const status=V.querySelector('#cloud-save-status');
+ button.disabled=true;
+ status.textContent='Отправляем работу…';
+ const scores=OgeCore.summary(run.res);
+ try {
+  const data={code:run.code,assignmentId:run.cloudAssignmentId,...scores};
+  await OgeCloud.request('me/results',{method:'POST',data});
+  if (!button.isConnected) return;
+  run.submitted=scores;
+  renderAssignedResult(run);
+  V.querySelector('h1').focus({preventScroll:true});
+ } catch (error) {
+  if (!button.isConnected) return;
+  if (error.status===401 || error.status===403) {
+   V.replaceChildren(document.createTextNode('Работа не отправлена. Войди в тот же аккаунт в этой вкладке и открой работу снова. '));
+   const login=document.createElement('a');
+   login.href='index.html';
+   login.textContent='Войти в кабинет';
+   V.append(login);
+   return;
+  }
+  status.textContent=`Работа не отправлена. ${error.message}`;
+  button.disabled=false;
+  button.textContent='Повторить отправку';
+ }
+}

@@ -1,0 +1,32 @@
+.library { max-width:860px; margin:auto }
+.library>h1 { margin:8px 0 32px }
+#catalog-status { color:var(--muted) }
+.subject-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px }
+.subject-list section,.resources,.topic { padding:26px 28px; background:white; border:1px solid var(--line); border-radius:16px }
+.subject-list h2 { margin-bottom:22px }
+.course-link { display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; min-height:72px; border-top:1px solid var(--line); padding-block:15px }
+.course-link:last-child { padding-bottom:0; min-height:57px }
+.course-link strong { font-size:1.04rem; font-weight:600 }
+.course-link span { font-size:.92rem; margin-left:auto }
+.course-link::after { content:''; width:7px; height:7px; transform:rotate(-45deg); border:solid currentColor; border-width:0 1.5px 1.5px 0; color:var(--muted) }
+.course-link:hover,.course-link:hover :is(span,strong),.topic summary:hover { color:var(--blue) }
+.resources { display:grid; justify-items:start; gap:8px }
+.topic { margin-top:16px }
+.topic summary { font-size:1.12rem; font-weight:550; padding:8px 0 }
+.exercise { display:grid; gap:16px; padding:24px 0; border-top:1px solid var(--line); margin-top:16px; content-visibility:auto; contain-intrinsic-size:auto 200px }
+.exercise form { display:flex; flex-wrap:wrap; align-items:end; gap:16px }
+.exercise :is(fieldset,label) { display:grid; min-width:0; gap:8px; border:0; padding:0; margin:0 }
+.exercise legend { margin-bottom:12px }
+.exercise fieldset { width:100% }
+.exercise fieldset label { display:flex; align-items:center; cursor:pointer; padding:10px; background:var(--page); border-radius:8px }
+.exercise input[type=radio] { width:18px; height:18px; accent-color:var(--blue) }
+.exercise input[type=text] { padding:10px 12px; border:1px solid #afbdd2; border-radius:9px; max-width:100% }
+.exercise :is(form,p):empty { display:none }
+.exercise img { display:block; max-width:100%; margin-block:12px }
+@media(max-width:810px) {
+  .subject-list { grid-template-columns:minmax(0,1fr); gap:16px }
+  .subject-list section,.resources,.topic { padding:20px }
+  .library>h1 { margin:0 0 24px }
+  .course-link span { font-size:.85rem }
+  .course-link { gap:8px }
+}

@@ -1,4 +1,5 @@
 (()=>{
+if(document.documentElement.classList.contains('assigned-work')) return;
 const script=document.currentScript,base=new URL('.',script.src);
 const studyNav=document.querySelector('.study-nav');
 let theme=document.documentElement.dataset.theme||'light';
@@ -8,12 +9,11 @@ if(new URLSearchParams(location.search).has('workspace'))document.documentElemen
 const nav=studyNav||document.createElement('nav');
 const journal=new URL('zhurnal.html',base);
 if(location.pathname===journal.pathname)document.body.classList.add('legacy-journal');
-let teacher=false;try{teacher=!!(sessionStorage.getItem('oge-teacher-session-v1')||localStorage.getItem('oge-teacher-device-v1'))}catch{}
 if(!studyNav){
  const items=[
-  ['formuly.html','Формулы'],['grafiki.html','Тренажёр графиков'],
+  ['courses.html','Все предметы'],['formuly.html','Формулы'],['grafiki.html','Тренажёр графиков'],
   ['forces.html','Силы и векторы'],['laboratory.html','Лаборатория'],
-  ['fipi-mechanics.html','Банк ФИПИ'],['teach.html','Журнал репетитора'],
+  ['fipi-mechanics.html','Банк ФИПИ'],
  ];
  const links=items.map(([file,label])=>{
   const url=new URL(file,base);
@@ -22,19 +22,13 @@ if(!studyNav){
  }).join('');
  nav.className='site-nav legacy-nav';
  nav.setAttribute('aria-label','Материалы и кабинет');
- nav.innerHTML=`<a class="site-brand" href="${new URL('index.html',base).href}" aria-label="INVARIANT · Задачник" translate="no">INVARIANT</a>
-  <a href="${new URL('account.html',base).href}">Кабинет</a>
+ nav.innerHTML=`<a class="site-brand" href="${new URL('practice.html',base).href}" aria-label="INVARIANT · Задачник" translate="no">INVARIANT</a>
+  <a href="${new URL('index.html',base).href}">Кабинет</a>
   <details class="study-menu"><summary>Ещё</summary><div class="study-menu-links">${links}<button type="button" data-theme-toggle></button></div></details>`;
  document.body.prepend(nav);
 }
 const menu=nav.querySelector('.study-menu');
 const button=nav.querySelector('[data-theme-toggle]');
-if(teacher){
- const route=document.createElement('a');
- route.href=new URL('tutor-plan/',base);
- route.textContent='Маршрут ОГЭ';
- button.before(route);
-}
 document.addEventListener('click',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false});
 menu.addEventListener('keydown',event=>{
  if(event.key!=='Escape'||!menu.open)return;

@@ -54,11 +54,28 @@
       (row[7] != null && (!Array.isArray(row[7]) || row[7].some(img=>!isFigure(img)))))) {
       throw new Error('Повреждено авторское задание или его рисунок.');
     }
+    for (const row of rows) {
+      const choices = row[8]?.choices;
+      if (choices !== undefined && (!Array.isArray(choices) || choices.length < 2 || choices.length > 10 ||
+          choices.some(value => typeof value !== 'string' || !value.trim() || value.length > 2000) ||
+          row[3] !== 'b' || !/^(?:[1-9]|10)$/.test(String(row[4])) || Number(row[4]) > choices.length)) {
+        throw new Error('Проверьте варианты и номер правильного ответа.');
+      }
+      if (row[8]?.attachment !== undefined && (row[8].attachment !== true || row[7]?.length ||
+          !row[6].endsWith('[рисунок]') || row[5] !== 'A' || !['b','q'].includes(row[3]))) {
+        throw new Error('Неверное описание прикреплённого задания.');
+      }
+    }
     const keys = data.k || [];
     if (keys.some(key => typeof key !== 'string' || !/^(?:\d{1,2}|X)-[A-Z0-9]{6}$/.test(key))) {
       throw new Error('Повреждены коды блоков.');
     }
-    return { code, ids, rows, keys, title: String(data.t || 'Домашка').slice(0, 160), assignment: assignmentId(data.h) };
+    const course = data.c ?? 'physics-oge';
+    if (!['physics-oge','physics-ege','math-oge','math-ege'].includes(course) ||
+        (course !== 'physics-oge' && (rows.length !== ids.length || keys.length))) {
+      throw new Error('Проверьте предмет и состав работы.');
+    }
+    return { code, ids, rows, keys, course, title: String(data.t || 'Домашка').slice(0, 160), assignment: assignmentId(data.h) };
   }
 
   function assignmentId(value) {

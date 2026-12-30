@@ -1,5 +1,16 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),core=require('../learning-core.js');
 const row=(answer,type='b',catalog=0)=>[1,catalog,'1',type,answer,'A','test'];
+const choiceRow=(text,key='2',type='b',metadata={})=>[1,0,'1',type,key,'A',text,[],metadata];
+const numbered='Что отражает свет?\n1) Стекло\n2) Зеркало\nЗапиши номер ответа.';
+assert.deepEqual(core.answerOptions(choiceRow(numbered)).choices,['Стекло','Зеркало']);
+assert.equal(core.answerOptions(choiceRow(numbered)).prompt,'Что отражает свет?');
+assert.equal(core.answerOptions(choiceRow('Рассчитай 1) скорость и 2) время.')),null);
+assert.equal(core.answerOptions(choiceRow(numbered.replace('2)','3)'))),null);
+assert.equal(core.answerOptions(choiceRow('Сравни А, Б. 1) выше 2) ниже','12','m')),null);
+assert.equal(core.answerOptions(choiceRow('Выбери два утверждения. 1) Да 2) Нет 3) Может быть','13','m',{answerOrder:'any'})).multiple,true);
+assert.equal(core.answerOptions(choiceRow('Смотри [рисунок]','2','b',{choices:['1','2','3']})).numbersOnly,true);
+assert.equal(core.answerOptions(choiceRow('Что?','3','b',{choices:['X','Y']})),null);
+assert.equal(core.answerOptions(choiceRow('Что?','2','b',{choices:['A','B']})).numbersOnly,false);
 assert.equal(core.correct(row('5'),'5'),true);
 assert.equal(core.correct(row('5'),'5abc'),false);
 assert.equal(core.correct(row('5'),'5/2'),false);
